@@ -1,0 +1,31 @@
+name: Public synthetic transfer smoke
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/cloud-transfer-smoke.yml']
+permissions: {}
+jobs:
+  fixture:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Generate synthetic fixture
+        run: |
+          python3 - <<'PY'
+          import hashlib, random, pathlib
+          p = pathlib.Path("fixture.bin")
+          p.write_bytes(random.Random(20261207).randbytes(4915509))
+          digest = hashlib.sha256(p.read_bytes()).hexdigest()
+          print("SYNTHETIC", p.stat().st_size, digest)
+          pathlib.Path("fixture.sha256").write_text(digest+"  fixture.bin\n")
+          PY
+          sha256sum -c fixture.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: public-synthetic-fixture
+          path: |
+            fixture.bin
+            fixture.sha256
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
