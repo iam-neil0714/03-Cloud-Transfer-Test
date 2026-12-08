@@ -1,0 +1,70 @@
+name: Public synthetic workflow-update trial
+on:
+  push:
+    branches: [m2b-synthetic-trigger-trial-20261208]
+    paths: ['.github/workflows/M2B-02-Bootstrap.yml']
+permissions:
+  contents: read
+concurrency:
+  group: m2b-public-synthetic-only
+  cancel-in-progress: false
+jobs:
+  trial:
+    if: github.repository == 'iam-neil0714/04-AI-Tools-Public' && github.ref == 'refs/heads/m2b-synthetic-trigger-trial-20261208' && false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Verify exact workflow update; append and read one synthetic receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B - <<'PY'
+          import base64, hashlib, json, os, urllib.request
+          repo = "iam-neil0714/04-AI-Tools-Public"
+          branch = "refs/heads/m2b-synthetic-trigger-trial-20261208"
+          workflow = ".github/workflows/M2B-02-Bootstrap.yml"
+          receipt = "synthetic-trial/m2b-workflow-gate.json"
+          root = "/repos/" + repo
+          token = os.environ["GH_TOKEN"]
+          def need(ok, label):
+              if not ok: raise RuntimeError(label)
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*a,**k): return None
+          opener = urllib.request.build_opener(NoRedirect())
+          def call(path, model=None):
+              data = None if model is None else json.dumps(model).encode()
+              req = urllib.request.Request("https://api.github.com" + path, data,
+                  {"Authorization":"Bearer " + token, "User-Agent":"public-synthetic", "Content-Type":"application/json"})
+              with opener.open(req,timeout=15) as r: return json.loads(r.read(1_000_000))
+          def head():
+              return call(root + "/git/ref/heads/" + branch.split("/")[-1])["object"]["sha"]
+          def check_change(sha, parent, path, status):
+              c = call(root+"/commits/"+sha)
+              need([p["sha"] for p in c["parents"]]==[parent], "not one commit")
+              need([(f["filename"],f["status"]) for f in c["files"]]==[(path,status)], "unexpected paths")
+          def readback(sha):
+              x = call(root + "/contents/" + receipt + "?ref=" + sha)
+              return base64.b64decode("".join(x["content"].split()),validate=True)
+          with open(os.environ["GITHUB_EVENT_PATH"],encoding="utf-8") as f: event=json.load(f)
+          old=event["after"]
+          need(event["ref"]==branch and event["created"] is False and old==os.environ["GITHUB_SHA"], "not a workflow update")
+          check_change(old,event["before"],workflow,"modified")
+          need(head()==old, "unexpected branch movement")
+          raw=b"# Synthetic public fixture\n"
+          digest=hashlib.sha256(raw).hexdigest()
+          body=(json.dumps({"kind":"synthetic-trigger-readback","sha256":digest,"size":len(raw)},sort_keys=True)+"\n").encode()
+          gql="mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid}}}"
+          args={"branch":{"repositoryNameWithOwner":repo,"refName":branch},"expectedHeadOid":old,
+            "message":{"headline":"Record synthetic test receipt"},"fileChanges":{"additions":[{"path":receipt,
+            "contents":base64.b64encode(body).decode()}]}}
+          out=call("/graphql",{"query":gql,"variables":{"input":args}})
+          need(not out.get("errors"), "synthetic commit not accepted")
+          new=out["data"]["createCommitOnBranch"]["commit"]["oid"]
+          check_change(new,old,receipt,"added")
+          need(head()==new and readback(new)==body and readback(head())==body,"synthetic readback mismatch")
+          print("PUBLIC_SYNTHETIC_PASS", old, new, digest)
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a",encoding="utf-8") as f:
+              f.write("PUBLIC_SYNTHETIC_PASS: exact YAML path triggered; one synthetic commit; exact readback.\n")
+          PY
