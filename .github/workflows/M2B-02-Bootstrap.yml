@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   trial:
-    if: github.repository == 'iam-neil0714/04-AI-Tools-Public' && github.ref == 'refs/heads/m2b-synthetic-trigger-trial-20261208' && false
+    if: github.repository == 'iam-neil0714/04-AI-Tools-Public' && github.ref == 'refs/heads/m2b-synthetic-trigger-trial-20261208' && true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
