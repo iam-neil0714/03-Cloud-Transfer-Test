@@ -55,13 +55,17 @@ jobs:
           raw=b"# Synthetic public fixture\n"
           digest=hashlib.sha256(raw).hexdigest()
           body=(json.dumps({"kind":"synthetic-trigger-readback","sha256":digest,"size":len(raw)},sort_keys=True)+"\n").encode()
-          gql="mutation($input:CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid}}}"
-          args={"branch":{"repositoryNameWithOwner":repo,"refName":branch},"expectedHeadOid":old,
-            "message":{"headline":"Record synthetic test receipt"},"fileChanges":{"additions":[{"path":receipt,
-            "contents":base64.b64encode(body).decode()}]}}
-          out=call("/graphql",{"query":gql,"variables":{"input":args}})
-          need(not out.get("errors"), "synthetic commit not accepted")
-          new=out["data"]["createCommitOnBranch"]["commit"]["oid"]
+          anchor=call(root+"/git/commits/"+old)["tree"]["sha"]
+          blob=call(root+"/git/blobs",{"content":base64.b64encode(body).decode(),"encoding":"base64"})["sha"]
+          tree=call(root+"/git/trees",{"base_tree":anchor,"tree":[{"path":receipt,"mode":"100644","type":"blob","sha":blob}]})["sha"]
+          new=call(root+"/git/commits",{"message":"Record synthetic test receipt","tree":tree,"parents":[old]})["sha"]
+          check_change(new,old,receipt,"added")
+          need(head()==old,"head advanced; no update")
+          update=urllib.request.Request("https://api.github.com"+root+"/git/refs/heads/"+branch.split("/")[-1],
+              json.dumps({"sha":new,"force":False}).encode(),
+              {"Authorization":"Bearer "+token,"User-Agent":"public-synthetic","Content-Type":"application/json"},method="PATCH")
+          with opener.open(update,timeout=15) as response:
+              need(json.load(response)["object"]["sha"]==new,"update not confirmed")
           check_change(new,old,receipt,"added")
           need(head()==new and readback(new)==body and readback(head())==body,"synthetic readback mismatch")
           print("PUBLIC_SYNTHETIC_PASS", old, new, digest)
